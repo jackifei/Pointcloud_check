@@ -5,4 +5,8 @@
     <orderEntry type="jdk" jdkName="E:\Python3.12_packages" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
+  <component name="PackageRequirementsSettings" />
+  <component name="PyDocumentationSettings" />
+  <component name="ReSTService" />
+  <component name="TestRunnerService" />
 </module>
