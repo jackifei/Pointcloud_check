@@ -20,9 +20,7 @@ rois:
     - 555.5
   - - 701.0
     - 592.5
-roi_image_size:
-- 588
-- 641
+roi_image_size: []
 detection:
   confidence: 0.4
   detection_count: 20
