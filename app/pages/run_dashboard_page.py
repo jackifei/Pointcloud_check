@@ -11,17 +11,20 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..services.dashboard_service import DashboardService, DashboardSnapshot
-from ..widgets import PointCloudView, StatCard
-
+# 页面既可单独运行（python app/pages/run_dashboard_page.py），也可作为包导入。
+# 为兼容两种方式，app 内部的导入统一放在下方条件分支中（与其它页面保持一致）。
 if __package__ in (None, ""):
     import sys
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from app.pages.base_page import BasePage
+    from app.services.dashboard_service import DashboardService, DashboardSnapshot
+    from app.widgets import PointCloudView, StatCard
 else:
     from .base_page import BasePage
+    from ..services.dashboard_service import DashboardService, DashboardSnapshot
+    from ..widgets import PointCloudView, StatCard
 
 
 class RunDashboardPage(BasePage):
@@ -105,25 +108,6 @@ class RunDashboardPage(BasePage):
     def set_point_cloud(self, pcd) -> None:
         """接收点云设备管理页广播的点云，用于看板三维显示。"""
         self.point_cloud_view.set_point_cloud(pcd)
-
-    def _build_full_status_area(self) -> QGroupBox:
-        self.full_status_group = QGroupBox("完整看板状态")
-        self.full_status_group.setVisible(True)
-        layout = QHBoxLayout(self.full_status_group)
-
-        self.runtime_label = QLabel("运行时长：--")
-        self.shift_output_label = QLabel("当班产量：--")
-        self.average_cycle_label = QLabel("平均节拍：--")
-        self.device_state_label = QLabel("设备状态：--")
-        for label in (
-            self.runtime_label,
-            self.shift_output_label,
-            self.average_cycle_label,
-            self.device_state_label,
-        ):
-            layout.addWidget(label)
-        layout.addStretch(1)
-        return self.full_status_group
 
     def _on_template_changed(self, name: str) -> None:
         if not name:

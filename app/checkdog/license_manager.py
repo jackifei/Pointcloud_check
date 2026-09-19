@@ -20,6 +20,8 @@ class LicenseManager:
     - 检查到期时间
     """
 
+    # 注意：此密钥仅用于 demo 演示；正式发布应替换为随机生成并妥善保管的密钥，
+    # 且建议使用非对称签名（如 RSA/Ed25519）替代当前的 HMAC 式对称签名。
     SECRET = "SOP-License-Secret-2026"
 
     def __init__(self) -> None:

@@ -34,7 +34,6 @@ from PyQt6.QtWidgets import (
 
 if __package__ in (None, ""):
     import sys
-    from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from app.pages.base_page import BasePage
@@ -45,7 +44,9 @@ else:
     from ..services.config_service import ConfigService
     from ..widgets import PointCloudView, RoiCanvas
 
-from drivers.pointcloud import read_point_cloud, read_stl_mesh
+from algorithms.pointcheck import fit_plane_least_squares
+from algorithms.pointcloud import voxel_downsample
+from drivers.pointcloud import read_height_map_png, read_point_cloud, read_stl_mesh
 
 
 def _default_template(name: str) -> dict:
@@ -492,6 +493,15 @@ class FlowPage(BasePage):
         self.plane_color_combo = QComboBox()
         self.plane_color_combo.addItems(list(self.PLANE_COLORS.keys()))
         params_row.addWidget(self.plane_color_combo)
+
+        self.voxel_check = QCheckBox("体素降采样")
+        self.voxel_size_spin = QDoubleSpinBox()
+        self.voxel_size_spin.setRange(0.01, 1000.0)
+        self.voxel_size_spin.setDecimals(3)
+        self.voxel_size_spin.setValue(0.5)
+        self.voxel_size_spin.setSuffix(" mm")
+        params_row.addWidget(self.voxel_check)
+        params_row.addWidget(self.voxel_size_spin)
         params_row.addStretch(1)
         layout.addLayout(params_row)
 
@@ -679,7 +689,7 @@ class FlowPage(BasePage):
             self,
             "加载点云参考",
             "",
-            "点云文件 (*.ply *.pcd *.xyz *.pts);;所有文件 (*.*)",
+            "点云/高度图文件 (*.ply *.pcd *.xyz *.pts *.png);;所有文件 (*.*)",
         )
         if not file_path:
             return
@@ -718,14 +728,49 @@ class FlowPage(BasePage):
         self.set_tip("操作提示：STL 网格已清除。")
 
     def _load_point_cloud_file(self, path: Path) -> None:
+        if path.suffix.lower() == ".png":
+            pcd = read_height_map_png(path)
+            if pcd is None or len(pcd.points) == 0:
+                self.set_result(f"检测结果：高度图 PNG 为空或读取失败 {path.name}")
+                return
+            pcd = self._apply_voxel_downsample(pcd)
+            self.point_cloud_view.set_point_cloud(pcd)
+            gray_path = self._find_gray_image(path)
+            if gray_path is not None:
+                from PyQt6.QtGui import QPixmap
+                pixmap = QPixmap(str(gray_path))
+                self.roi_canvas.set_pixmap(pixmap if not pixmap.isNull() else None)
+            else:
+                self.roi_canvas.set_pixmap(None)
+            self.set_result(f"检测结果：已加载高度图 {path.name}（{len(pcd.points):,} 点）")
+            return
+
         pcd = read_point_cloud(path)
         if pcd is None or len(pcd.points) == 0:
             self.set_result(f"检测结果：点云文件为空或格式不支持 {path.name}")
             return
+        pcd = self._apply_voxel_downsample(pcd)
         self.point_cloud_view.set_point_cloud(pcd)
         if self.point_cloud_view.isVisible():
             self._project_view_to_roi()
         self.set_result(f"检测结果：已加载点云 {path.name}（{len(pcd.points):,} 点）")
+
+    def _apply_voxel_downsample(self, pcd):
+        """勾选“体素降采样”时，按当前体素尺寸对点云降采样。"""
+        if self.voxel_check.isChecked():
+            pcd = voxel_downsample(pcd, self.voxel_size_spin.value())
+        return pcd
+
+    @staticmethod
+    def _find_gray_image(height_path: Path):
+        name = height_path.stem
+        suffix = height_path.suffix or ".png"
+        if name.startswith("height_"):
+            gray_name = "gray_" + name[len("height_"):] + suffix
+        else:
+            gray_name = "gray_" + name + suffix
+        candidate = height_path.with_name(gray_name)
+        return candidate if candidate.exists() else None
 
     def _project_view_to_roi(self) -> None:
         """把 3D 视图当前画面投影到右侧 ROI 画布作为编辑底图。"""
@@ -776,8 +821,6 @@ class FlowPage(BasePage):
         if points.shape[0] < 3:
             self.set_result("检测结果：请先绘制多边形框选至少 3 个点")
             return
-
-        from algorithms.pointcheck import fit_plane_least_squares
 
         result = fit_plane_least_squares(points)
         normal = result["normal"]

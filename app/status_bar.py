@@ -1,11 +1,21 @@
+"""仿 VSCode 的底部状态栏。
+
+左侧显示系统就绪 / FPS / 点数 / 硬件 / 相机 / 当前页面，
+右侧显示用户 / 模板 / 时钟。通过 add_item / set_status 动态更新。
+"""
+
 from __future__ import annotations
 
 from PyQt6.QtCore import QDateTime, QTimer
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
 
-class StatusBar(QWidget):
-    """VSCode-style bottom status bar."""
+class StatusBar(QFrame):
+    """仿 VSCode 的底部状态栏。
+
+    继承 QFrame 以便主题中的 `QFrame#statusBar` 选择器生效，
+    从而渲染出深蓝背景（若用 QWidget 该样式不会命中）。
+    """
 
     COLORS = {
         "ok": "#d8f5e6",
@@ -33,6 +43,7 @@ class StatusBar(QWidget):
         root.addLayout(self.right_layout)
 
         self._items: dict[str, QLabel] = {}
+        self._kinds: dict[str, str] = {}
 
         # 左侧状态项：用于系统就绪、硬件连接、相机连接和当前页面。
         self.add_item("ready", "就绪", kind="ok")
@@ -71,6 +82,7 @@ class StatusBar(QWidget):
         layout = self.right_layout if side == "right" else self.left_layout
         layout.addWidget(label)
         self._items[key] = label
+        self._kinds[key] = kind
         return label
 
     def set_status(self, key: str, text: str, kind: str = "info") -> None:
@@ -83,7 +95,10 @@ class StatusBar(QWidget):
             self.add_item(key, text, kind=kind)
             return
         self._items[key].setText(text)
-        self._set_color(self._items[key], kind)
+        # 仅当状态类型变化时才重设样式，避免时钟等高频更新反复 setStyleSheet。
+        if self._kinds.get(key) != kind:
+            self._set_color(self._items[key], kind)
+            self._kinds[key] = kind
 
     def show_message(self, message: str, timeout_ms: int = 5000) -> None:
         self.set_status("ready", message, kind="info")

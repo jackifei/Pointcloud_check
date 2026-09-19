@@ -1,3 +1,10 @@
+"""全局深色主题（QSS 字符串）。
+
+采用类 VSCode 的暗色配色，覆盖导航栏、按钮、输入框、表格、
+状态栏、统计卡片、画布等控件。主入口 main.py 通过
+`app.setStyleSheet(APP_STYLESHEET)` 应用该主题。
+"""
+
 APP_STYLESHEET = """
 QWidget {
     background-color: #1e1e1e;

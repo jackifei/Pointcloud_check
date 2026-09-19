@@ -192,12 +192,16 @@ class ResultQueryPage(BasePage):
         self._apply_filter()
 
     def _update_summary(self) -> None:
-        total = self.result_table.rowCount()
+        # 只统计筛选后可见的行，保证“总数”与界面上实际显示的记录一致。
+        visible_rows = [
+            row
+            for row in range(self.result_table.rowCount())
+            if not self.result_table.isRowHidden(row)
+        ]
+        total = len(visible_rows)
         finished = 0
         alarms = 0
-        for row in range(total):
-            if self.result_table.isRowHidden(row):
-                continue
+        for row in visible_rows:
             if self.result_table.item(row, 3).text() == "已完成":
                 finished += 1
             if self.result_table.item(row, 6).text():

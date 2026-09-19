@@ -23,18 +23,18 @@ from PyQt6.QtWidgets import (
 
 if __package__ in (None, ""):
     import sys
-    from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from app.pages.base_page import BasePage
     from app.services.config_service import ConfigService
     from app.widgets.point_cloud_view import PointCloudView
-    from drivers.pointcloud import FilePointCloudDriver
 else:
     from .base_page import BasePage
     from ..services.config_service import ConfigService
     from ..widgets.point_cloud_view import PointCloudView
-    from drivers.pointcloud import FilePointCloudDriver
+
+from algorithms.pointcloud import remove_outliers, voxel_downsample
+from drivers.pointcloud import FilePointCloudDriver
 
 
 class PointCloudDevicePage(BasePage):
@@ -244,9 +244,9 @@ class PointCloudDevicePage(BasePage):
         self.set_tip("操作提示：当前为预留演示，接入真实 SDK 后返回真实设备。")
 
     def _toggle_device(self, checked: bool) -> None:
-        self._device_opened = checked
-        self.open_device_button.setText("关闭设备" if checked else "打开设备")
         if not checked:
+            self._device_opened = False
+            self.open_device_button.setText("打开设备")
             self.driver.close()
             self.point_cloud_view.clear()
             self.point_cloud_changed.emit(None)
@@ -258,7 +258,12 @@ class PointCloudDevicePage(BasePage):
         device = self.device_list_combo.currentText() or "设备"
         self.set_result(f"检测结果：{device} 为演示设备，真实 SDK 尚未接入")
         self.set_tip("操作提示：请在 drivers/pointcloud 中按统一接口接入真实相机 SDK。")
+        # 阻止 setChecked(False) 二次触发本方法，避免误清空已加载的文件点云。
+        self.open_device_button.blockSignals(True)
         self.open_device_button.setChecked(False)
+        self.open_device_button.setText("打开设备")
+        self.open_device_button.blockSignals(False)
+        self._device_opened = False
 
     def _capture_once(self) -> None:
         if not self.driver.is_opened():
@@ -280,8 +285,7 @@ class PointCloudDevicePage(BasePage):
         self.set_tip("操作提示：可拖动旋转、右键平移、滚轮缩放；可在模板编辑页进行平面拟合。")
 
     def _apply_preprocessing(self, pcd):
-        from algorithms.pointcloud import remove_outliers, voxel_downsample
-
+        """按勾选项依次做体素降采样与统计离群点去除。"""
         if self.voxel_check.isChecked():
             pcd = voxel_downsample(pcd, self.voxel_size_spin.value())
         if self.outlier_check.isChecked():

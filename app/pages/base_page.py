@@ -2,14 +2,15 @@ from __future__ import annotations
 
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtWidgets import QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 
 class BasePage(QWidget):
     """页面公共外壳。
 
-    顶部不再显示页面名称，而是显示当前页面的检测结果/状态和操作提示。
-    具体页面可通过 set_result / set_tip 动态更新。
+    顶部显示当前页面的检测结果/状态（result 标签），操作提示通过
+    tip_changed 信号同步到主窗口导航栏右侧；具体页面通过
+    set_result / set_tip 动态更新。
     """
 
     tip_changed = pyqtSignal(str)
@@ -30,6 +31,12 @@ class BasePage(QWidget):
         outer.setContentsMargins(12, 10, 12, 10)
         outer.setSpacing(8)
 
+        # 结果栏：主题中已预留 QLabel#pageResult 样式，这里真正挂载到页面顶部。
+        self.result_label = QLabel("检测结果：--")
+        self.result_label.setObjectName("pageResult")
+        self.result_label.setWordWrap(True)
+        outer.addWidget(self.result_label)
+
         self.content_layout = QVBoxLayout()
         self.content_layout.setSpacing(8)
         outer.addLayout(self.content_layout, 1)
@@ -38,6 +45,7 @@ class BasePage(QWidget):
 
     def set_result(self, text: str) -> None:
         self._result_text = text
+        self.result_label.setText(text)
 
     def set_tip(self, text: str) -> None:
         self._tip_text = text

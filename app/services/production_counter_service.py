@@ -185,6 +185,8 @@ class ProductionCounterService:
             return None
 
     def _latest_shift_start(self, shifts: list[dict], now: datetime) -> datetime | None:
+        # 班次可能跨零点（如夜班 22:00~06:00），因此对每个班次同时
+        # 考虑“今天”与“昨天”的开始时间，再取当前时间之前最近的一个起点。
         candidates: list[datetime] = []
         today = now.date()
         for shift in shifts or []:

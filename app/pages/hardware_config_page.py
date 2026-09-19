@@ -30,14 +30,7 @@ else:
 
 
 class HardwareConfigPage(BasePage):
-    """硬件配置页：串口开关 + ModbusTCP IO 控制 demo。"""
-
-    SERIAL_FIXED_PARAMS = {
-        "波特率": "115200",
-        "数据位": "8",
-        "停止位": "1",
-        "校验位": "无",
-    }
+    """硬件配置页：串口参数配置 + ModbusTCP IO 控制 demo。"""
 
     MODBUS_IP = "192.168.1.100"
     MODBUS_PORT = 502
@@ -45,7 +38,7 @@ class HardwareConfigPage(BasePage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             "硬件配置",
-            "串口参数在代码中固定；ModbusTCP 控制 16 路输入状态与 16 路输出开关。",
+            "配置串口参数；ModbusTCP 控制 16 路输入状态与 16 路输出开关。",
             parent,
         )
         self.input_indicators: list[QLabel] = []

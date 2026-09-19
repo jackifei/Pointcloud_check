@@ -150,7 +150,8 @@ class CameraImageView(QWidget):
             base_h,
         )
 
-    def _cross_image_point(self):
+    def _cross_image_point(self) -> QPointF:
+        """返回十字线中心在控件坐标系中的位置（用于命中检测）。"""
         image_rect = self._image_rect()
         return image_rect.topLeft().toPoint() + QPointF(
             image_rect.width() * self._cross_ratio.x(),

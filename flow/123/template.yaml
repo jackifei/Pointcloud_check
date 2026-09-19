@@ -1,25 +1,25 @@
 name: '123'
 model_file: ''
-point_cloud_file: D:/OneDrive/0_Github_App_/LJ640pointcloud/wheel/250528_171651.pcd
-mesh_file: D:/OneDrive/0_Github_App_/LJ640pointcloud/wheel5.STL
+point_cloud_file: D:/OneDrive/0_Github_App_/LJ640pointcloud/PCD_DATA2/3.pcd
+mesh_file: ''
 rois:
 - name: 多边形-1
   shape: polygon
   points:
-  - - 633.0
-    - 674.5
-  - - 777.0
-    - 783.5
-  - - 881.9999999999999
-    - 738.5
-  - - 943.9999999999999
-    - 637.5
-  - - 914.0
-    - 556.5
-  - - 751.0
-    - 555.5
-  - - 701.0
-    - 592.5
+  - - 352.99999999999994
+    - 200.0
+  - - 260.0
+    - 265.0
+  - - 282.0
+    - 399.0
+  - - 405.0
+    - 441.0
+  - - 466.0
+    - 368.0
+  - - 467.00000000000006
+    - 266.0
+  - - 412.99999999999994
+    - 190.0
 roi_image_size: []
 detection:
   confidence: 0.4

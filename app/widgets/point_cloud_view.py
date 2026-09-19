@@ -1,3 +1,14 @@
+"""基于 QOpenGLWidget 自绘的三维点云显示控件。
+
+不依赖 Open3D 的 GUI 模块，只使用 OpenGL 2.1 兼容上下文（GLSL 120）绘制：
+- 点云（无颜色时按 Z 轴做 jet 伪彩）
+- STL 网格线框
+- 半透明拟合平面
+- 世界坐标系
+
+支持旋转 / 平移 / 缩放与划区框选。
+"""
+
 from __future__ import annotations
 
 import math
@@ -320,16 +331,33 @@ class PointCloudView(QOpenGLWidget):
             mvp = self._current_mvp()
             width = self.width()
             height = self.height()
+        screen, _ = self._project_to_screen(self._points, mvp, width, height)
+        return screen
+
+    def _project_to_screen(
+        self,
+        points: np.ndarray,
+        mvp: np.ndarray,
+        width: int,
+        height: int,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """把 (N, 3) 点云按 MVP 与视口尺寸投影到屏幕坐标。
+
+        返回 (屏幕像素坐标 (N, 2), 可见性掩码 (N,) 布尔数组)。
+        可见性同时考虑齐次 w > 0（位于相机前方）与深度在 [-1, 1] 范围内。
+        """
         homogeneous = np.hstack(
-            [self._points, np.ones((len(self._points), 1), dtype=np.float64)]
+            [points, np.ones((len(points), 1), dtype=np.float64)]
         )
         clip = homogeneous @ mvp.T
         w = clip[:, 3:4]
         w = np.where(np.abs(w) < 1e-9, 1e-9, w)
         ndc = clip[:, :3] / w
+        visible = (w[:, 0] > 0) & (ndc[:, 2] >= -1.0) & (ndc[:, 2] <= 1.0)
         x = (ndc[:, 0] * 0.5 + 0.5) * width
         y = (1.0 - (ndc[:, 1] * 0.5 + 0.5)) * height
-        return np.column_stack([x, y])
+        return np.column_stack([x, y]), visible
+
     def set_selection_enabled(self, enabled: bool) -> None:
         self._selection_enabled = bool(enabled)
         if not self._selection_enabled:
@@ -520,7 +548,13 @@ class PointCloudView(QOpenGLWidget):
         projection = _perspective(45.0, width / height, near, far)
         return projection @ self._view_matrix()
 
+    @staticmethod
+    def _debug_log_path() -> Path:
+        """返回 OpenGL 调试日志文件的路径（log/opengl_debug.txt）。"""
+        return Path(__file__).resolve().parents[2] / "log" / "opengl_debug.txt"
+
     def _log_gl_debug(self) -> None:
+        """把当前 OpenGL 版本与渲染器信息写入日志，便于排查驱动/上下文问题。"""
         try:
             version = self._gl.glGetString(0x1F02)  # GL_VERSION
             renderer = self._gl.glGetString(0x1F01)  # GL_RENDERER
@@ -528,7 +562,7 @@ class PointCloudView(QOpenGLWidget):
                 version = version.decode("utf-8", errors="replace")
             if isinstance(renderer, bytes):
                 renderer = renderer.decode("utf-8", errors="replace")
-            log_path = Path(__file__).resolve().parents[2] / "log" / "opengl_debug.txt"
+            log_path = self._debug_log_path()
             log_path.parent.mkdir(parents=True, exist_ok=True)
             log_path.write_text(
                 f"GL_VERSION={version}\nGL_RENDERER={renderer}\n",
@@ -538,8 +572,9 @@ class PointCloudView(QOpenGLWidget):
             pass
 
     def _write_debug(self, message: str) -> None:
+        """追加一行调试信息到 OpenGL 日志，失败时静默忽略。"""
         try:
-            log_path = Path(__file__).resolve().parents[2] / "log" / "opengl_debug.txt"
+            log_path = self._debug_log_path()
             log_path.parent.mkdir(parents=True, exist_ok=True)
             with log_path.open("a", encoding="utf-8") as handle:
                 handle.write(message + "\n")
@@ -818,21 +853,14 @@ class PointCloudView(QOpenGLWidget):
         if rect.width() < 3 or rect.height() < 3:
             return
 
-        mvp = self._current_mvp()
         points = self._points
-        homogeneous = np.hstack([points, np.ones((len(points), 1), dtype=np.float64)])
-        clip = homogeneous @ mvp.T
-        w = clip[:, 3:4]
-        w = np.where(np.abs(w) < 1e-9, 1e-9, w)
-        ndc = clip[:, :3] / w
-
-        x = (ndc[:, 0] * 0.5 + 0.5) * self.width()
-        y = (1.0 - (ndc[:, 1] * 0.5 + 0.5)) * self.height()
-
+        screen, visible = self._project_to_screen(
+            points, self._current_mvp(), self.width(), self.height()
+        )
+        x = screen[:, 0]
+        y = screen[:, 1]
         self._selection_mask = (
-            (w[:, 0] > 0)
-            & (ndc[:, 2] >= -1.0)
-            & (ndc[:, 2] <= 1.0)
+            visible
             & (x >= rect.left())
             & (x <= rect.right())
             & (y >= rect.top())

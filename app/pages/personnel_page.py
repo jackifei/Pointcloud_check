@@ -25,6 +25,12 @@ else:
 
 
 class PersonnelPage(BasePage):
+    """人员管理页。
+
+    目前以演示数据展示操作人员及其角色权限；
+    新增/编辑为占位功能，可替换为数据库、LDAP 或权限配置。
+    """
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             "人员管理",

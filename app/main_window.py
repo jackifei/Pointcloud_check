@@ -1,3 +1,9 @@
+"""主窗口：组装导航栏、页面栈、状态栏，并负责跨页面信号联动与授权检查。
+
+页面通过 NAV_ITEMS 注册；新增页面时在 app/pages 下创建页面类，
+并在此列表登记即可（见 PROJECT_ARCHITECTURE.md）。
+"""
+
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, QTimer

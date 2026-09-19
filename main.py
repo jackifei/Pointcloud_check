@@ -1,3 +1,9 @@
+"""三维点云视觉检测软件入口。
+
+运行：python main.py（建议使用 conda 环境 python312pack）。
+启动流程：创建 QApplication -> 应用全局深色主题 -> 打开主窗口。
+"""
+
 from __future__ import annotations
 
 import sys
@@ -9,6 +15,7 @@ from app.theme import APP_STYLESHEET
 
 
 def main() -> int:
+    """创建应用与主窗口，进入 Qt 事件循环。"""
     app = QApplication(sys.argv)
     app.setApplicationName("single_check Demo")
     app.setOrganizationName("single_check")
@@ -18,19 +25,6 @@ def main() -> int:
     window.show()
     return app.exec()
 
-
-# 邓飞
-
-
-
+# 20260919
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-
-
-
-
-
-
-# 20260816#

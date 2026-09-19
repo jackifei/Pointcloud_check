@@ -44,6 +44,30 @@ def read_point_cloud(path):
     return _read_via_temp_ascii(path, o3d)
 
 
+def read_height_map_png(path):
+    """读取高度图 PNG 并生成点云：图像 XY 作为坐标，像素值作为 Z。
+
+    返回 open3d.geometry.PointCloud，失败时返回 None。
+    """
+    import cv2
+
+    path = Path(path)
+    if not path.exists() or not path.is_file():
+        return None
+    img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        return None
+    if img.ndim == 3:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    height, width = img.shape[:2]
+    ys, xs = np.mgrid[0:height, 0:width]
+    z = img.astype(np.float64)
+    points = np.column_stack([xs.ravel(), ys.ravel(), z.ravel()])
+    pcd = o3d.geometry.PointCloud()
+    pcd.points = o3d.utility.Vector3dVector(points)
+    return pcd
+
+
 def _read_via_temp_ascii(path: Path, o3d):
     fd, tmp_path = tempfile.mkstemp(prefix="pointcloud_", suffix=path.suffix)
     os.close(fd)
