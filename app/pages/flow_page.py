@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QSplitter,
+    QSplitterHandle,
     QStackedWidget,
     QTabWidget,
     QTableWidget,
@@ -41,11 +42,21 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from app.pages.base_page import BasePage
     from app.services.config_service import ConfigService
-    from app.widgets import PointCloudPlotWidget, PointCloudView, RoiCanvas
+    from app.widgets import (
+        MeasurementTool,
+        PointCloudPlotWidget,
+        PointCloudView,
+        RoiCanvas,
+    )
 else:
     from .base_page import BasePage
     from ..services.config_service import ConfigService
-    from ..widgets import PointCloudPlotWidget, PointCloudView, RoiCanvas
+    from ..widgets import (
+        MeasurementTool,
+        PointCloudPlotWidget,
+        PointCloudView,
+        RoiCanvas,
+    )
 
 from algorithms.pointcheck import fit_plane_least_squares
 from algorithms.pointcloud import voxel_downsample
@@ -100,6 +111,54 @@ def _wrap_with_border(widget: QWidget) -> QFrame:
     layout.setContentsMargins(0, 0, 0, 0)
     layout.addWidget(widget)
     return container
+
+
+class _CollapsibleSplitter(QSplitter):
+    """横向分割器：双击手柄折叠左侧控件，单击手柄恢复。"""
+
+    def __init__(self, orientation: Qt.Orientation, parent: QWidget | None = None) -> None:
+        super().__init__(orientation, parent)
+        self._saved_sizes: list[int] | None = None
+        self._collapsed = False
+
+    def createHandle(self) -> QSplitterHandle:
+        return _ToggleSplitterHandle(self.orientation(), self)
+
+    def collapse_left(self) -> None:
+        sizes = self.sizes()
+        if not sizes or sizes[0] <= 0:
+            return
+        self._saved_sizes = list(sizes)
+        self.setSizes([0, sum(sizes)])
+        self._collapsed = True
+
+    def restore_left(self) -> None:
+        if self._saved_sizes:
+            self.setSizes(self._saved_sizes)
+            self._saved_sizes = None
+        self._collapsed = False
+
+
+class _ToggleSplitterHandle(QSplitterHandle):
+    """分割手柄：双击折叠左侧，单击（折叠状态下）恢复。"""
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        splitter = self.splitter()
+        if isinstance(splitter, _CollapsibleSplitter):
+            splitter.collapse_left()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        splitter = self.splitter()
+        if (
+            isinstance(splitter, _CollapsibleSplitter)
+            and splitter._collapsed
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            splitter.restore_left()
+            return
+        super().mousePressEvent(event)
 
 
 class TemplateParamsDialog(QDialog):
@@ -361,6 +420,7 @@ class FlowPage(BasePage):
         self.templates: dict[str, dict] = {}
         self.current_template_name = ""
         self.flow_steps: list[dict] = []
+        self._next_step_id = 1
         self._build_ui()
         self._load_template_list()
 
@@ -383,6 +443,7 @@ class FlowPage(BasePage):
         self.add_to_content(splitter, stretch=1)
 
         self.profile_chart.add_to_flow_requested.connect(self._on_add_to_flow)
+        self.profile_chart.set_flow_steps_ref(self.flow_steps)
 
     def _build_template_panel(self) -> QWidget:
         container = QWidget()
@@ -474,22 +535,56 @@ class FlowPage(BasePage):
         ):
             row.addWidget(button)
         group_layout.addLayout(row)
-        layout.addWidget(group, 1)
 
         self.start_execution_button = QPushButton("开始执行")
-        layout.addWidget(self.start_execution_button)
+
+        # 顶部：流程列表 + 开始执行；底部：测量工具详情，中间分割栏可上下拖动
+        self.flow_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.flow_splitter.setChildrenCollapsible(False)
+        top = QWidget()
+        top_layout = QVBoxLayout(top)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(8)
+        top_layout.addWidget(group, 1)
+        top_layout.addWidget(self.start_execution_button)
+        self.flow_splitter.addWidget(top)
+
+        self.flow_detail_group = QGroupBox("测量工具详情")
+        detail_layout = QVBoxLayout(self.flow_detail_group)
+        self.flow_detail_table = QTableWidget(0, 2)
+        self.flow_detail_table.setHorizontalHeaderLabels(["项目", "值"])
+        detail_header = self.flow_detail_table.horizontalHeader()
+        detail_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        detail_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.flow_detail_table.verticalHeader().setVisible(False)
+        self.flow_detail_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.flow_detail_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.NoSelection
+        )
+        detail_layout.addWidget(self.flow_detail_table)
+        self.flow_splitter.addWidget(self.flow_detail_group)
+        self.flow_splitter.setStretchFactor(0, 1)
+        self.flow_splitter.setStretchFactor(1, 0)
+        self.flow_splitter.setSizes([420, 180])
+        layout.addWidget(self.flow_splitter)
 
         self.flow_move_up_button.clicked.connect(lambda: self._move_flow_step(-1))
         self.flow_move_down_button.clicked.connect(lambda: self._move_flow_step(1))
         self.flow_delete_button.clicked.connect(self._delete_flow_step)
         self.flow_clear_button.clicked.connect(self._clear_flow)
         self.start_execution_button.clicked.connect(self._start_execution)
+        self.flow_list.currentRowChanged.connect(self._on_flow_selection_changed)
         return container
 
     def _on_add_to_flow(self, step: dict) -> None:
         """接收图表“添加到流程”的步骤。"""
+        step.setdefault("id", self._next_step_id)
+        self._next_step_id += 1
         self.flow_steps.append(step)
         self._refresh_flow_list()
+        self.flow_list.setCurrentRow(len(self.flow_steps) - 1)
         self.set_tip(f"操作提示：已添加「{step.get('tool').value}」到检测流程。")
 
     def _refresh_flow_list(self) -> None:
@@ -508,6 +603,127 @@ class FlowPage(BasePage):
             else:
                 item = QListWidgetItem(text)
             self.flow_list.addItem(item)
+        if self.flow_steps and self.flow_list.currentRow() < 0:
+            self.flow_list.setCurrentRow(len(self.flow_steps) - 1)
+        self._show_flow_detail(self.flow_list.currentRow())
+
+    def _on_flow_selection_changed(self, row: int) -> None:
+        self._show_flow_detail(row)
+
+    def _show_flow_detail(self, row: int) -> None:
+        """在“开始执行”下方的详情模块显示选中步骤的参数与结果。"""
+        self.flow_detail_table.setRowCount(0)
+        if not 0 <= row < len(self.flow_steps):
+            return
+
+        step = self.flow_steps[row]
+        tool = step.get("tool")
+        rows: list[tuple[str, str]] = [
+            ("工具", tool.value if tool is not None else ""),
+            (
+                "采样范围",
+                f"[{float(step.get('lo', 0.0)):.4f} ~ "
+                f"{float(step.get('hi', 0.0)):.4f}]",
+            ),
+        ]
+        rows.extend(self._describe_step_params(step.get("params") or {}))
+
+        result = step.get("result")
+        if result:
+            for key, value in result.items():
+                rows.append((str(key), str(value)))
+        else:
+            rows.append(("检测结果", "未执行"))
+
+        for name, value in rows:
+            row_index = self.flow_detail_table.rowCount()
+            self.flow_detail_table.insertRow(row_index)
+            name_item = QTableWidgetItem(name)
+            name_item.setFlags(
+                name_item.flags() & ~Qt.ItemFlag.ItemIsEditable
+            )
+            value_item = QTableWidgetItem(value)
+            value_item.setFlags(
+                value_item.flags() & ~Qt.ItemFlag.ItemIsEditable
+            )
+            self.flow_detail_table.setItem(row_index, 0, name_item)
+            self.flow_detail_table.setItem(row_index, 1, value_item)
+
+    def _describe_step_params(self, params: dict) -> list[tuple[str, str]]:
+        rows: list[tuple[str, str]] = []
+        if "algorithm" in params:
+            algorithm = "RANSAC" if params["algorithm"] == "ransac" else "最小二乘"
+            rows.append(("拟合算法", algorithm))
+        if "code" in params:
+            rows.append(("结果代号", str(params["code"])))
+        if "method" in params:
+            method = "均值" if params["method"] == "mean" else "中值"
+            rows.append(("滤波方式", method))
+        if "width" in params:
+            rows.append(("窗口宽度", str(params["width"])))
+        if "line_a" in params:
+            rows.append(("直线 A", self._line_ref_label(params["line_a"])))
+        if "line_b" in params:
+            rows.append(("直线 B", self._line_ref_label(params["line_b"])))
+        return rows
+
+    def _line_ref_label(self, ref) -> str:
+        if ref == "auto_left":
+            return "自动左段"
+        if ref == "auto_right":
+            return "自动右段"
+        if ref == "auto":
+            return "最高点-最低点（自动）"
+        if isinstance(ref, str) and ref.startswith("step:"):
+            step_id = ref.split(":", 1)[1]
+            for index, step in enumerate(self.flow_steps, start=1):
+                if str(step.get("id")) == str(step_id):
+                    return f"步骤{index} 直线拟合"
+        return str(ref)
+
+    def _serialize_flow_steps(self) -> list[dict]:
+        """把当前检测流程步骤序列化为可写入 YAML 的纯数据。"""
+        result: list[dict] = []
+        for step in self.flow_steps:
+            tool = step.get("tool")
+            result.append(
+                {
+                    "id": step.get("id"),
+                    "tool": tool.value if tool is not None else "",
+                    "lo": float(step.get("lo", 0.0)),
+                    "hi": float(step.get("hi", 0.0)),
+                    "params": step.get("params") or {},
+                }
+            )
+        return result
+
+    def _deserialize_flow_steps(self, raw) -> list[dict]:
+        """把模板中保存的检测流程步骤还原为内存步骤。"""
+        steps: list[dict] = []
+        for entry in raw or []:
+            if not isinstance(entry, dict):
+                continue
+            tool = self._tool_from_value(entry.get("tool"))
+            if tool is None:
+                continue
+            steps.append(
+                {
+                    "id": int(entry.get("id") or 0),
+                    "tool": tool,
+                    "lo": float(entry.get("lo", 0.0)),
+                    "hi": float(entry.get("hi", 0.0)),
+                    "params": entry.get("params") or None,
+                    "result": None,
+                }
+            )
+        return steps
+
+    @staticmethod
+    def _tool_from_value(value):
+        for tool in MeasurementTool:
+            if tool.value == value:
+                return tool
+        return None
 
     def _move_flow_step(self, delta: int) -> None:
         row = self.flow_list.currentRow()
@@ -559,9 +775,11 @@ class FlowPage(BasePage):
         layout.setSpacing(8)
 
         # 顶部：三维点云 + 二维 ROI 画布（右侧带多边形列表），最大化显示
-        self.roi_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.roi_splitter.setChildrenCollapsible(False)
-        self.roi_splitter.setHandleWidth(5)
+        self.roi_splitter = _CollapsibleSplitter(Qt.Orientation.Horizontal)
+        self.roi_splitter.setChildrenCollapsible(True)
+        self.roi_splitter.setHandleWidth(8)
+        self.roi_splitter.setCollapsible(0, True)
+        self.roi_splitter.setCollapsible(1, False)
         self.point_cloud_view = PointCloudView()
         self.roi_splitter.addWidget(self.point_cloud_view)
 
@@ -733,6 +951,15 @@ class FlowPage(BasePage):
             data = _default_template(name)
         self.templates[name] = data
         self.current_template_name = name
+
+        steps = self._deserialize_flow_steps(data.get("flow_steps", []))
+        self.flow_steps.clear()
+        self.flow_steps.extend(steps)
+        self._next_step_id = max(
+            [int(step.get("id") or 0) for step in self.flow_steps] or [0]
+        ) + 1
+        self._refresh_flow_list()
+        self.profile_chart.refresh_tool_params()
 
         self.roi_canvas.set_rois(deepcopy(data.get("rois", [])))
         self._refresh_roi_table()
@@ -1074,6 +1301,7 @@ class FlowPage(BasePage):
                 "mesh_file": str(data.get("mesh_file", "")),
                 "rois": self.roi_canvas.get_rois(),
                 "roi_image_size": roi_image_size,
+                "flow_steps": self._serialize_flow_steps(),
             }
         )
         self.templates[name] = data
@@ -1090,6 +1318,7 @@ class FlowPage(BasePage):
             "roi_image_size": data.get("roi_image_size", []),
             "detection": data.get("detection", {}),
             "other_params": data.get("other_params", []),
+            "flow_steps": data.get("flow_steps", []),
         }
         self.config_service.save_template(name, payload)
         self.config_service.ensure_template_dirs(name)

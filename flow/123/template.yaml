@@ -17,8 +17,8 @@ rois:
   - - 299.33920282345673
     - 375.6579832424226
 roi_image_size:
-- 574
-- 618
+- 1546
+- 1125
 detection:
   confidence: 0.4
   detection_count: 20
@@ -40,3 +40,27 @@ other_params:
   value: '22'
 - name: '33'
   value: '44'
+flow_steps:
+- id: 1
+  tool: 直线拟合
+  lo: 2767.0
+  hi: 11068.0
+  params:
+    algorithm: least_squares
+    code: L1
+    line_length: 11000.0
+- id: 2
+  tool: 直线拟合
+  lo: 597.990385252672
+  hi: 1746.3676728096632
+  params:
+    algorithm: least_squares
+    code: L1
+    line_length: 5000.0
+- id: 3
+  tool: 直线夹角
+  lo: 597.990385252672
+  hi: 1746.3676728096632
+  params:
+    line_a: step:1
+    line_b: step:2
