@@ -3,6 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 from pathlib import Path
 
+import numpy as np
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -26,6 +27,8 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -38,11 +41,11 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from app.pages.base_page import BasePage
     from app.services.config_service import ConfigService
-    from app.widgets import PointCloudView, RoiCanvas
+    from app.widgets import PointCloudPlotWidget, PointCloudView, RoiCanvas
 else:
     from .base_page import BasePage
     from ..services.config_service import ConfigService
-    from ..widgets import PointCloudView, RoiCanvas
+    from ..widgets import PointCloudPlotWidget, PointCloudView, RoiCanvas
 
 from algorithms.pointcheck import fit_plane_least_squares
 from algorithms.pointcloud import voxel_downsample
@@ -357,6 +360,7 @@ class FlowPage(BasePage):
         self.config_service = ConfigService()
         self.templates: dict[str, dict] = {}
         self.current_template_name = ""
+        self.flow_steps: list[dict] = []
         self._build_ui()
         self._load_template_list()
 
@@ -365,14 +369,20 @@ class FlowPage(BasePage):
         splitter.setChildrenCollapsible(False)
         splitter.setHandleWidth(5)
 
+        self.right_tabs = QTabWidget()
+        self.right_tabs.setMinimumWidth(230)
         self.template_panel = self._build_template_panel()
-        self.template_panel.setMinimumWidth(210)
+        self.right_tabs.addTab(self.template_panel, "模板")
+        self.right_tabs.addTab(self._build_flow_panel(), "检测流程")
+
         splitter.addWidget(self._build_config_panel())
-        splitter.addWidget(self.template_panel)
+        splitter.addWidget(self.right_tabs)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
-        splitter.setSizes([1000, 230])
+        splitter.setSizes([1000, 250])
         self.add_to_content(splitter, stretch=1)
+
+        self.profile_chart.add_to_flow_requested.connect(self._on_add_to_flow)
 
     def _build_template_panel(self) -> QWidget:
         container = QWidget()
@@ -438,6 +448,110 @@ class FlowPage(BasePage):
         self.save_template_button.clicked.connect(self._save_current_template)
         return container
 
+    def _build_flow_panel(self) -> QWidget:
+        """检测流程列表页：显示已添加的测量步骤，可排序、删除并执行。"""
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        group = QGroupBox("检测流程列表")
+        group_layout = QVBoxLayout(group)
+        self.flow_list = QListWidget()
+        self.flow_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        group_layout.addWidget(self.flow_list, 1)
+
+        row = QHBoxLayout()
+        self.flow_move_up_button = QPushButton("上移")
+        self.flow_move_down_button = QPushButton("下移")
+        self.flow_delete_button = QPushButton("删除选中")
+        self.flow_clear_button = QPushButton("清空")
+        for button in (
+            self.flow_move_up_button,
+            self.flow_move_down_button,
+            self.flow_delete_button,
+            self.flow_clear_button,
+        ):
+            row.addWidget(button)
+        group_layout.addLayout(row)
+        layout.addWidget(group, 1)
+
+        self.start_execution_button = QPushButton("开始执行")
+        layout.addWidget(self.start_execution_button)
+
+        self.flow_move_up_button.clicked.connect(lambda: self._move_flow_step(-1))
+        self.flow_move_down_button.clicked.connect(lambda: self._move_flow_step(1))
+        self.flow_delete_button.clicked.connect(self._delete_flow_step)
+        self.flow_clear_button.clicked.connect(self._clear_flow)
+        self.start_execution_button.clicked.connect(self._start_execution)
+        return container
+
+    def _on_add_to_flow(self, step: dict) -> None:
+        """接收图表“添加到流程”的步骤。"""
+        self.flow_steps.append(step)
+        self._refresh_flow_list()
+        self.set_tip(f"操作提示：已添加「{step.get('tool').value}」到检测流程。")
+
+    def _refresh_flow_list(self) -> None:
+        self.flow_list.clear()
+        for index, step in enumerate(self.flow_steps, start=1):
+            tool = step.get("tool")
+            text = (
+                f"{index}. {tool.value}  "
+                f"[X: {float(step.get('lo', 0.0)):.1f} ~ {float(step.get('hi', 0.0)):.1f}]"
+            )
+            result = step.get("result")
+            if result:
+                summary = "; ".join(f"{key}: {value}" for key, value in result.items())
+                item = QListWidgetItem(f"{text}  →  {summary}")
+                item.setToolTip(summary)
+            else:
+                item = QListWidgetItem(text)
+            self.flow_list.addItem(item)
+
+    def _move_flow_step(self, delta: int) -> None:
+        row = self.flow_list.currentRow()
+        if row < 0:
+            return
+        target = row + delta
+        if not 0 <= target < len(self.flow_steps):
+            return
+        self.flow_steps[row], self.flow_steps[target] = (
+            self.flow_steps[target],
+            self.flow_steps[row],
+        )
+        self._refresh_flow_list()
+        self.flow_list.setCurrentRow(target)
+
+    def _delete_flow_step(self) -> None:
+        row = self.flow_list.currentRow()
+        if row < 0:
+            return
+        self.flow_steps.pop(row)
+        self._refresh_flow_list()
+
+    def _clear_flow(self) -> None:
+        self.flow_steps.clear()
+        self._refresh_flow_list()
+
+    def _start_execution(self) -> None:
+        if not self.flow_steps:
+            QMessageBox.information(
+                self,
+                "开始执行",
+                "检测流程为空，请先在图表中点击“添加到流程”。",
+            )
+            return
+        if not self.point_cloud_view.has_cloud():
+            QMessageBox.information(self, "开始执行", "请先加载点云并投影到图表。")
+            return
+        if not self.profile_chart.has_data():
+            QMessageBox.information(self, "开始执行", "请先点击“当前视角投影为图表”。")
+            return
+        self.profile_chart.execute_flow(self.flow_steps)
+        self._refresh_flow_list()
+        self.set_result(f"检测结果：已执行 {len(self.flow_steps)} 个检测步骤")
+
     def _build_config_panel(self) -> QWidget:
         container = QWidget()
         layout = QVBoxLayout(container)
@@ -451,14 +565,14 @@ class FlowPage(BasePage):
         self.point_cloud_view = PointCloudView()
         self.roi_splitter.addWidget(self.point_cloud_view)
 
+        # 右侧：图表（默认）+ ROI 编辑画布，二者通过按钮切换
+        self.profile_chart = PointCloudPlotWidget()
         self.roi_canvas = RoiCanvas()
-        self.roi_right_panel = QWidget()
-        roi_right_layout = QVBoxLayout(self.roi_right_panel)
-        roi_right_layout.setContentsMargins(0, 0, 0, 0)
-        roi_right_layout.setSpacing(0)
-        roi_right_layout.addWidget(self.roi_canvas, 1)
+        self.right_stack = QStackedWidget()
+        self.right_stack.addWidget(self.profile_chart)   # index 0：二维投影图表
+        self.right_stack.addWidget(self.roi_canvas)      # index 1：ROI 编辑画布
 
-        self.roi_splitter.addWidget(self.roi_right_panel)
+        self.roi_splitter.addWidget(self.right_stack)
         self.roi_splitter.setStretchFactor(0, 1)
         self.roi_splitter.setStretchFactor(1, 1)
         self.roi_splitter.setSizes([500, 500])
@@ -510,7 +624,7 @@ class FlowPage(BasePage):
         self.load_point_cloud_button = QPushButton("加载点云参考")
         self.load_mesh_button = QPushButton("加载STL网格")
         self.clear_mesh_button = QPushButton("清空网格")
-        self.project_view_button = QPushButton("当前视角投影到 ROI")
+        self.project_view_button = QPushButton("当前视角投影为图表")
         self.clear_point_cloud_button = QPushButton("清空点云")
         self.crosshair_check = QCheckBox("显示十字线")
         self.crosshair_check.setChecked(True)
@@ -550,7 +664,7 @@ class FlowPage(BasePage):
         self.load_point_cloud_button.clicked.connect(self._open_point_cloud_file)
         self.load_mesh_button.clicked.connect(self._open_mesh_file)
         self.clear_mesh_button.clicked.connect(self._clear_mesh)
-        self.project_view_button.clicked.connect(self._project_view_to_roi)
+        self.project_view_button.clicked.connect(self._project_view_to_chart)
         self.clear_point_cloud_button.clicked.connect(self._clear_point_cloud)
         self.crosshair_check.toggled.connect(self.roi_canvas.set_crosshair_visible)
         self.params_button.clicked.connect(self._open_params_dialog)
@@ -559,7 +673,7 @@ class FlowPage(BasePage):
         self.top_view_button.clicked.connect(lambda: self.point_cloud_view.set_top_view())
         self.axes_check.toggled.connect(self.point_cloud_view.set_axes_visible)
 
-        self.select_toggle_button.toggled.connect(self.roi_canvas.set_drawing_polygon)
+        self.select_toggle_button.toggled.connect(self._on_select_toggled)
         self.roi_canvas.drawing_finished.connect(lambda: self.select_toggle_button.setChecked(False))
         self.clear_select_button.clicked.connect(self.roi_canvas.clear_rois)
         self.fit_plane_button.clicked.connect(self._fit_plane)
@@ -779,9 +893,34 @@ class FlowPage(BasePage):
             if not pixmap.isNull():
                 self.roi_canvas.set_pixmap(pixmap)
 
+    def _project_view_to_chart(self) -> None:
+        """把当前视角的点云投影成二维波形图，显示在右侧图表中。"""
+        if not self.point_cloud_view.has_cloud():
+            self.set_result("检测结果：请先加载点云")
+            return
+        # 同步更新 ROI 画布底图，保证“区域选择”与当前视角一致
+        self._project_view_to_roi()
+        points = self.point_cloud_view.project_points_to_view_plane()
+        if len(points) > 0:
+            order = np.argsort(points[:, 0], kind="stable")
+            points = points[order]
+        self.profile_chart.set_projected_points(points)
+        self.right_stack.setCurrentWidget(self.profile_chart)
+        self.set_result(f"检测结果：已投影 {len(points):,} 个点到二维图表")
+        self.set_tip("操作提示：图表横轴为视图右方向，纵轴为视图上方向。")
+
+    def _on_select_toggled(self, checked: bool) -> None:
+        """区域选择开启时切换到 ROI 画布；关闭时保持当前页面。"""
+        self.roi_canvas.set_drawing_polygon(checked)
+        if checked:
+            if self.roi_canvas.pixmap() is None and self.point_cloud_view.has_cloud():
+                self._project_view_to_roi()
+            self.right_stack.setCurrentWidget(self.roi_canvas)
+
     def _clear_point_cloud(self) -> None:
         self.point_cloud_view.clear()
         self.roi_canvas.set_pixmap(None)
+        self.profile_chart.set_projected_points(None)
         if self.current_template_name:
             self.templates.setdefault(self.current_template_name, {})["point_cloud_file"] = ""
         self.set_tip("操作提示：点云参考已清空。")

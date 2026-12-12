@@ -170,6 +170,7 @@ class PointCloudView(QOpenGLWidget):
 
         self._yaw = 0.0
         self._pitch = 0.0
+        self._roll = 0.0
         self._dist = 1.0
         self._pan = np.zeros(3, dtype=np.float64)
         self._bbox_center = np.zeros(3, dtype=np.float64)
@@ -334,6 +335,19 @@ class PointCloudView(QOpenGLWidget):
         screen, _ = self._project_to_screen(self._points, mvp, width, height)
         return screen
 
+    def project_points_to_view_plane(self) -> np.ndarray:
+        """把当前点云投影到当前视角平面，返回 (N, 2) 坐标。
+
+        第 0 列为视图右方向坐标，第 1 列为视图上方向坐标，
+        以世界原点为基准（不随相机中心平移），单位与世界坐标一致，
+        可用于把点云显示为二维波形图表。
+        """
+        if self._points is None or len(self._points) == 0:
+            return np.zeros((0, 2), dtype=np.float64)
+        rotation = self._rotation()
+        view = rotation.T @ self._points.T
+        return np.column_stack([view[0], view[1]])
+
     def _project_to_screen(
         self,
         points: np.ndarray,
@@ -397,8 +411,8 @@ class PointCloudView(QOpenGLWidget):
         self._set_view(0.0, 0.0)
 
     def set_side_view(self) -> None:
-        """切换到侧视图（沿 X 轴看 YZ 平面）。"""
-        self._set_view(math.pi / 2.0, 0.0)
+        """切换到侧视图（沿 X 轴看 YZ 平面，Z 轴朝上）。"""
+        self._set_view(0.0, math.pi / 2.0, math.pi / 2.0)
 
     def set_top_view(self) -> None:
         """切换到俯视图（沿 Y 轴向下看 XZ 平面）。"""
@@ -409,9 +423,10 @@ class PointCloudView(QOpenGLWidget):
         self._show_axes = bool(visible)
         self.update()
 
-    def _set_view(self, yaw: float, pitch: float) -> None:
+    def _set_view(self, yaw: float, pitch: float, roll: float = 0.0) -> None:
         self._yaw = yaw
         self._pitch = pitch
+        self._roll = roll
         self._pan = np.zeros(3, dtype=np.float64)
         self._dist = max(self._bbox_diag * 2.5, 1e-3)
         self.update()
@@ -584,9 +599,11 @@ class PointCloudView(QOpenGLWidget):
     def _rotation(self) -> np.ndarray:
         cy, sy = math.cos(self._yaw), math.sin(self._yaw)
         cp, sp = math.cos(self._pitch), math.sin(self._pitch)
+        cr, sr = math.cos(self._roll), math.sin(self._roll)
         ry = np.array([[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]], dtype=np.float64)
         rx = np.array([[1.0, 0.0, 0.0], [0.0, cp, -sp], [0.0, sp, cp]], dtype=np.float64)
-        return ry @ rx
+        rz = np.array([[cr, -sr, 0.0], [sr, cr, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+        return rz @ ry @ rx
 
     def _view_matrix(self) -> np.ndarray:
         rotation = self._rotation()
