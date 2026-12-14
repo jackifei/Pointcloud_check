@@ -154,3 +154,36 @@ def _parse_ascii_stl(data: bytes):
     vertices = np.asarray(points, dtype=np.float64)
     faces = np.arange(len(vertices), dtype=np.int32).reshape(-1, 3)
     return vertices, faces
+
+
+def write_points_dxf(path, points) -> Path:
+    """把 (N, 2) 二维点序列写成 DXF LWPOLYLINE，供 CAD 打开查看。
+
+    points 的第 0 列为 X，第 1 列为 Y；按给定顺序连成一条多段线。
+    返回写入的文件路径。
+    """
+    points = np.asarray(points, dtype=np.float64)
+    if points.ndim != 2 or points.shape[1] < 2:
+        raise ValueError("points 形状应为 (N, >=2)")
+
+    path = Path(path)
+    lines = [
+        "0", "SECTION",
+        "2", "HEADER",
+        "9", "$ACADVER",
+        "1", "AC1015",
+        "0", "ENDSEC",
+        "0", "SECTION",
+        "2", "ENTITIES",
+        "0", "LWPOLYLINE",
+        "100", "AcDbEntity",
+        "8", "0",
+        "100", "AcDbPolyline",
+        "90", str(len(points)),
+        "70", "0",
+    ]
+    for x, y in points[:, :2]:
+        lines.extend(["10", f"{float(x):.6f}", "20", f"{float(y):.6f}"])
+    lines.extend(["0", "ENDSEC", "0", "EOF"])
+    path.write_text("\n".join(lines), encoding="ascii")
+    return path
